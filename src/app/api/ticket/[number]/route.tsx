@@ -7,7 +7,7 @@ import { formatDateTime } from "@/lib/format";
 import { formatInternational } from "@/lib/phone";
 import { formatContactWhatsApp, padNumber, raffleConfig } from "@/lib/raffle-config";
 import { requireSession } from "@/lib/server/auth";
-import { getSale } from "@/lib/server/data";
+import { getSale, getTotalNumbers } from "@/lib/server/data";
 import { parseNumberParam } from "@/lib/validation";
 
 export const runtime = "nodejs";
@@ -105,7 +105,14 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ number: st
   if (denied) return denied;
 
   const { number } = await ctx.params;
-  const n = parseNumberParam(number);
+  let total: number;
+  try {
+    total = await getTotalNumbers();
+  } catch (err) {
+    console.error("total_numbers", err);
+    return NextResponse.json({ error: copy.errors.generic }, { status: 500 });
+  }
+  const n = parseNumberParam(number, total);
   if (!n) return NextResponse.json({ error: copy.errors.invalidNumber }, { status: 400 });
 
   const sale = await getSale(n);

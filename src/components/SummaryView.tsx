@@ -4,13 +4,14 @@ import { useMemo, useState } from "react";
 import { copy } from "@/lib/copy";
 import { formatDateTime } from "@/lib/format";
 import { formatInternational } from "@/lib/phone";
-import { padNumber, TOTAL_NUMBERS } from "@/lib/raffle-config";
+import { padNumber } from "@/lib/raffle-config";
 import type { SaleRow } from "@/lib/types";
+import { ExpandNumbers } from "./ExpandNumbers";
 import { SectionTitle } from "./SectionTitle";
 
 type Sort = "number" | "seller";
 
-export function SummaryView({ sales }: { sales: SaleRow[] }) {
+export function SummaryView({ sales, total }: { sales: SaleRow[]; total: number }) {
   const [sort, setSort] = useState<Sort>("number");
 
   const bySeller = useMemo(() => {
@@ -31,7 +32,7 @@ export function SummaryView({ sales }: { sales: SaleRow[] }) {
   return (
     <div className="space-y-6">
       <div className="card p-4 text-center">
-        <p className="font-script text-3xl text-pine-800">{copy.summary.totals(sales.length, TOTAL_NUMBERS)}</p>
+        <p className="font-script text-3xl text-pine-800">{copy.summary.totals(sales.length, total)}</p>
         <a
           href="/api/export"
           download={copy.csv.fileName}
@@ -40,6 +41,7 @@ export function SummaryView({ sales }: { sales: SaleRow[] }) {
           <span aria-hidden="true">⬇️</span>
           {copy.summary.exportCsv}
         </a>
+        <ExpandNumbers total={total} />
       </div>
 
       <section>

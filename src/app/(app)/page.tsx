@@ -5,7 +5,7 @@ import type { BoardNumber } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export default async function BoardPage() {
-  let initial: BoardNumber[] | null = null;
+  let initial: { numbers: BoardNumber[]; total: number } | null = null;
   try {
     initial = await getBoard();
   } catch (err) {

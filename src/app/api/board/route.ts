@@ -11,8 +11,8 @@ export async function GET() {
   const denied = await requireSession();
   if (denied) return denied;
   try {
-    const numbers = await getBoard();
-    return NextResponse.json({ numbers }, { headers: { "Cache-Control": "no-store" } });
+    const { numbers, total } = await getBoard();
+    return NextResponse.json({ numbers, total }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     console.error(err);
     return NextResponse.json({ error: copy.board.loadError }, { status: 500 });

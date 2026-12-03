@@ -1,6 +1,6 @@
 // All user-facing text (Spanish, Peru). Keep every UI string here.
 // Rule: no em dashes in UI text.
-import { raffleConfig, TOTAL_NUMBERS } from "./raffle-config";
+import { raffleConfig } from "./raffle-config";
 
 export const copy = {
   meta: {
@@ -44,7 +44,7 @@ export const copy = {
     filterSold: "Vendidos",
     searchPlaceholder: "Buscar número",
     searchLabel: "Ir al número",
-    searchNotFound: `Ese número no existe (1 a ${TOTAL_NUMBERS}).`,
+    searchNotFound: (total: number) => `Ese número no existe (1 a ${total}).`,
     emptyFilter: "No hay números en este filtro.",
     loading: "Cargando números...",
     loadError: "No se pudieron cargar los números. Revisa tu conexión.",
@@ -150,6 +150,24 @@ export const copy = {
     exportCsv: "Exportar CSV",
   },
 
+  expand: {
+    link: "Agregar números",
+    maxReached: "Se alcanzó el máximo de 500 números.",
+    maxLink: "Máximo alcanzado",
+    title: (step: number) => `Agregar ${step} números`,
+    body: (current: number, next: number) => `Pasarás de ${current} a ${next} números.`,
+    pinLabel: "PIN de administrador",
+    confirm: "Confirmar",
+    confirming: "Agregando...",
+    cancel: "Cancelar",
+    pinRequired: "Escribe el PIN de administrador.",
+    wrongPin: "PIN de administrador incorrecto",
+    tooManyAttempts: (min: number) =>
+      `Demasiados intentos. Vuelve a intentarlo en ${min} ${min === 1 ? "minuto" : "minutos"}.`,
+    stale: "Alguien ya agregó números. Revisa el total y vuelve a intentarlo.",
+    success: (step: number, total: number) => `Se agregaron ${step} números. Ahora hay ${total}.`,
+  },
+
   csv: {
     headers: ["Número", "Estado", "Vendedor", "Comprador", "Celular", "Fecha"],
     statusFree: "Libre",
@@ -166,7 +184,10 @@ export const copy = {
       edit: "Edición",
       release: "Liberación",
       draw_link: "Link del sorteo",
+      expand: "Se agregaron números",
     } as Record<string, string>,
+    expanded: (oldTotal: number | string, newTotal: number | string) =>
+      `Se agregaron números: ${oldTotal} → ${newTotal}`,
     number: (n: string) => `N° ${n}`,
     by: (seller: string) => `Vendedor: ${seller}`,
     before: "Antes",

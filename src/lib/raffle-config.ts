@@ -2,7 +2,6 @@
 export const raffleConfig = {
   organizer: "Yoli Manualidades",
   raffleName: "Rifa Navideña",
-  totalNumbers: 100,
   priceText: "1 por S/ 8 | 2 por S/ 15",
   drawDate: "Domingo 13 de diciembre de 2026",
   drawPlace: "Se realizará virtualmente en el Facebook de Yoli Manualidades",
@@ -15,7 +14,14 @@ export const raffleConfig = {
   ],
 } as const;
 
-export const TOTAL_NUMBERS = raffleConfig.totalNumbers;
+// The current number of tickets lives in the database (app_settings 'total_numbers') and is
+// read from the server. These are only the limits around it.
+/** Used only if the 'total_numbers' setting is missing (matches the database before migration 6). */
+export const FALLBACK_TOTAL_NUMBERS = 100;
+/** Hard cap, same as the raffle_numbers check constraint. Keeps numbers at 3 digits. */
+export const MAX_TOTAL_NUMBERS = 500;
+/** The only amount the admin action may add at a time (also enforced by expand_numbers). */
+export const EXPAND_STEP = 50;
 
 /** 7 -> "007" */
 export function padNumber(n: number): string {

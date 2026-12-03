@@ -1,7 +1,7 @@
 import "server-only";
 import { supabaseAdmin } from "./supabase-admin";
 import { copy } from "../copy";
-import { TOTAL_NUMBERS } from "../raffle-config";
+import { FALLBACK_TOTAL_NUMBERS, MAX_TOTAL_NUMBERS } from "../raffle-config";
 import type { ActivityEntry, BoardNumber, DrawLinkSetting, SaleDetail, SaleRow } from "../types";
 
 type BuyerEmbed = { name: string; phone: string } | { name: string; phone: string }[] | null;
@@ -11,24 +11,45 @@ function firstBuyer(b: BuyerEmbed): { name: string; phone: string } | null {
   return Array.isArray(b) ? (b[0] ?? null) : b;
 }
 
-export async function getBoard(): Promise<BoardNumber[]> {
+/**
+ * Current number of tickets (app_settings 'total_numbers'). Falls back to
+ * FALLBACK_TOTAL_NUMBERS when the setting is missing or invalid (database before migration 6).
+ */
+export async function getTotalNumbers(): Promise<number> {
+  const { data, error } = await supabaseAdmin()
+    .from("app_settings")
+    .select("value")
+    .eq("key", "total_numbers")
+    .maybeSingle();
+  if (error) throw error;
+  const n = Number(data?.value);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_TOTAL_NUMBERS) {
+    if (data) console.error("app_settings total_numbers is invalid, using the fallback");
+    return FALLBACK_TOTAL_NUMBERS;
+  }
+  return n;
+}
+
+export async function getBoard(): Promise<{ numbers: BoardNumber[]; total: number }> {
+  const total = await getTotalNumbers();
   const { data, error } = await supabaseAdmin()
     .from("raffle_numbers")
     .select("number, seller_name, sold_at")
-    .lte("number", TOTAL_NUMBERS)
+    .lte("number", total)
     .order("number");
   if (error) throw error;
-  return data ?? [];
+  return { numbers: data ?? [], total };
 }
 
 /** Distinct seller names already used (current sales plus the activity log). */
 export async function getSellerNames(): Promise<string[]> {
   const db = supabaseAdmin();
+  const total = await getTotalNumbers();
   const [current, logged] = await Promise.all([
     db
       .from("raffle_numbers")
       .select("seller_name, sold_at")
-      .lte("number", TOTAL_NUMBERS)
+      .lte("number", total)
       .not("seller_name", "is", null),
     db
       .from("activity_log")
@@ -74,14 +95,15 @@ export async function getSale(number: number): Promise<SaleDetail | null> {
   };
 }
 
-/** All TOTAL_NUMBERS numbers with buyer data when sold (for the summary, CSV and draw notice). */
+/** Numbers 1 to the current total, with buyer data when sold (for the summary, CSV and draw notice). */
 export async function getAllNumbersWithBuyers(): Promise<
   (BoardNumber & { buyer_name: string | null; phone: string | null })[]
 > {
+  const total = await getTotalNumbers();
   const { data, error } = await supabaseAdmin()
     .from("raffle_numbers")
     .select("number, seller_name, sold_at, buyers(name, phone)")
-    .lte("number", TOTAL_NUMBERS)
+    .lte("number", total)
     .order("number");
   if (error) throw error;
   return (data ?? []).map((r) => {

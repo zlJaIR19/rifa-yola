@@ -1,7 +1,6 @@
 import { copy } from "./copy";
 import { normalizeName } from "./seller";
 import { validateE164 } from "./phone";
-import { TOTAL_NUMBERS } from "./raffle-config";
 
 export type SaleInput = { sellerName: string; buyerName: string; phone: string };
 
@@ -29,10 +28,11 @@ export function validateSaleInput(body: unknown): ValidationResult {
   return { ok: true, value: { sellerName, buyerName, phone } };
 }
 
-export function parseNumberParam(value: string): number | null {
+/** total is the current number of tickets, read from the server (getTotalNumbers). */
+export function parseNumberParam(value: string, total: number): number | null {
   if (!/^\d{1,3}$/.test(value)) return null;
   const n = Number(value);
-  return n >= 1 && n <= TOTAL_NUMBERS ? n : null;
+  return n >= 1 && n <= total ? n : null;
 }
 
 export function isValidHttpsUrl(value: string): boolean {

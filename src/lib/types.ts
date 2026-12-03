@@ -17,7 +17,7 @@ export type SaleRow = SaleDetail;
 export type ActivityEntry = {
   id: number;
   number: number | null;
-  action: "sell" | "edit" | "release" | "draw_link";
+  action: "sell" | "edit" | "release" | "draw_link" | "expand";
   seller_name: string | null;
   old_values: Record<string, unknown> | null;
   new_values: Record<string, unknown> | null;

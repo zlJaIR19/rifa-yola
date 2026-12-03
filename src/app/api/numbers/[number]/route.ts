@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { copy } from "@/lib/copy";
 import { requireSession } from "@/lib/server/auth";
 import { supabaseAdmin } from "@/lib/server/supabase-admin";
-import { getSale, rpcErrorResponse } from "@/lib/server/data";
+import { getSale, getTotalNumbers, rpcErrorResponse } from "@/lib/server/data";
 import { parseNumberParam, validateSaleInput } from "@/lib/validation";
 
 export const runtime = "nodejs";
@@ -12,17 +12,31 @@ type Ctx = { params: Promise<{ number: string }> };
 
 const noStore = { "Cache-Control": "no-store" };
 
+/** Throws if the total cannot be read; callers turn that into a 500. */
 async function resolveNumber(ctx: Ctx): Promise<number | null> {
-  const { number } = await ctx.params;
-  return parseNumberParam(number);
+  const [{ number }, total] = await Promise.all([ctx.params, getTotalNumbers()]);
+  return parseNumberParam(number, total);
+}
+
+/** resolveNumber, with database errors turned into a 500 response. */
+async function numberOr400(ctx: Ctx): Promise<number | NextResponse> {
+  let n: number | null;
+  try {
+    n = await resolveNumber(ctx);
+  } catch (err) {
+    console.error("total_numbers", err);
+    return NextResponse.json({ error: copy.errors.generic }, { status: 500 });
+  }
+  if (!n) return NextResponse.json({ error: copy.errors.invalidNumber }, { status: 400 });
+  return n;
 }
 
 /** Sale detail (buyer data). */
 export async function GET(_req: NextRequest, ctx: Ctx) {
   const denied = await requireSession();
   if (denied) return denied;
-  const n = await resolveNumber(ctx);
-  if (!n) return NextResponse.json({ error: copy.errors.invalidNumber }, { status: 400 });
+  const n = await numberOr400(ctx);
+  if (n instanceof NextResponse) return n;
   try {
     const sale = await getSale(n);
     return NextResponse.json({ sale }, { headers: noStore });
@@ -80,8 +94,8 @@ async function readJson(req: NextRequest): Promise<unknown> {
 export async function POST(req: NextRequest, ctx: Ctx) {
   const denied = await requireSession();
   if (denied) return denied;
-  const n = await resolveNumber(ctx);
-  if (!n) return NextResponse.json({ error: copy.errors.invalidNumber }, { status: 400 });
+  const n = await numberOr400(ctx);
+  if (n instanceof NextResponse) return n;
   return callSaleRpc("sell_number", n, await readJson(req));
 }
 
@@ -89,8 +103,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 export async function PATCH(req: NextRequest, ctx: Ctx) {
   const denied = await requireSession();
   if (denied) return denied;
-  const n = await resolveNumber(ctx);
-  if (!n) return NextResponse.json({ error: copy.errors.invalidNumber }, { status: 400 });
+  const n = await numberOr400(ctx);
+  if (n instanceof NextResponse) return n;
   return callSaleRpc("update_sale", n, await readJson(req));
 }
 
@@ -98,8 +112,8 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
 export async function DELETE(req: NextRequest, ctx: Ctx) {
   const denied = await requireSession();
   if (denied) return denied;
-  const n = await resolveNumber(ctx);
-  if (!n) return NextResponse.json({ error: copy.errors.invalidNumber }, { status: 400 });
+  const n = await numberOr400(ctx);
+  if (n instanceof NextResponse) return n;
 
   const soldAt = req.nextUrl.searchParams.get("soldAt");
   const { data, error } = await supabaseAdmin().rpc("release_number", {

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { copy } from "@/lib/copy";
-import { padNumber, TOTAL_NUMBERS } from "@/lib/raffle-config";
+import { MAX_TOTAL_NUMBERS, padNumber } from "@/lib/raffle-config";
 import { sellerInitials } from "@/lib/seller";
 import { storageGet, STORAGE_KEYS } from "@/lib/storage";
 import { supabaseBrowser } from "@/lib/supabase-browser";
@@ -14,42 +14,68 @@ type LiveState = "connecting" | "live" | "offline";
 
 const RESYNC_AFTER_CONNECT_MS = 2_000;
 const RESYNC_INTERVAL_MS = 30_000;
+/** Adding numbers inserts many rows at once: wait for the burst of INSERT events to end. */
+const RESYNC_AFTER_INSERT_MS = 600;
 
-/** Rows above TOTAL_NUMBERS (e.g. left over in the database) are ignored. */
-function inRange(n: number): boolean {
-  return Number.isInteger(n) && n >= 1 && n <= TOTAL_NUMBERS;
+/** Rows above the current total (e.g. left over in the database) are ignored. */
+function inRange(n: number, total: number): boolean {
+  return Number.isInteger(n) && n >= 1 && n <= total;
 }
 
-function emptyBoard(): BoardNumber[] {
-  return Array.from({ length: TOTAL_NUMBERS }, (_, i) => ({ number: i + 1, seller_name: null, sold_at: null }));
-}
-
-async function fetchBoard(): Promise<BoardNumber[]> {
-  // Read with the anon key (RLS allows reading raffle_numbers only).
-  const { data, error } = await supabaseBrowser()
-    .from("raffle_numbers")
-    .select("number, seller_name, sold_at")
-    .lte("number", TOTAL_NUMBERS)
-    .order("number");
-  if (!error && data) return data as BoardNumber[];
-  // Fallback through the server.
-  const res = await fetch("/api/board", { cache: "no-store" });
-  if (res.status === 401) {
-    window.location.replace("/login");
-    throw new Error("unauthorized");
-  }
-  if (!res.ok) throw new Error("board");
-  return (await res.json()).numbers as BoardNumber[];
-}
-
-export function Board({ initial }: { initial: BoardNumber[] | null }) {
-  const [numbers, setNumbers] = useState<BoardNumber[]>(() => {
-    const base = emptyBoard();
-    initial?.forEach((n) => {
-      if (inRange(n.number)) base[n.number - 1] = n;
-    });
-    return base;
+/** Numbers 1 to total, free unless a row says otherwise. */
+function buildBoard(rows: BoardNumber[], total: number): BoardNumber[] {
+  const base: BoardNumber[] = Array.from({ length: total }, (_, i) => ({
+    number: i + 1,
+    seller_name: null,
+    sold_at: null,
+  }));
+  rows.forEach((r) => {
+    if (inRange(r.number, total)) base[r.number - 1] = r;
   });
+  return base;
+}
+
+function goToLogin(): never {
+  window.location.replace("/login");
+  throw new Error("unauthorized");
+}
+
+/** The total lives in app_settings, which only the server can read. */
+async function fetchTotal(): Promise<number> {
+  const res = await fetch("/api/total", { cache: "no-store" });
+  if (res.status === 401) goToLogin();
+  if (!res.ok) throw new Error("total");
+  const total = (await res.json()).total;
+  if (!Number.isInteger(total) || total < 1 || total > MAX_TOTAL_NUMBERS) throw new Error("total");
+  return total;
+}
+
+async function fetchBoard(): Promise<{ numbers: BoardNumber[]; total: number }> {
+  // Rows are read with the anon key (RLS allows reading raffle_numbers only), up to the hard
+  // cap, and cut to the total afterwards. Both requests run in parallel.
+  const [rows, total] = await Promise.all([
+    supabaseBrowser()
+      .from("raffle_numbers")
+      .select("number, seller_name, sold_at")
+      .lte("number", MAX_TOTAL_NUMBERS)
+      .order("number"),
+    fetchTotal().catch(() => null),
+  ]);
+  if (!rows.error && rows.data && total !== null) return { numbers: rows.data as BoardNumber[], total };
+  // Fallback through the server (returns rows and total together).
+  const res = await fetch("/api/board", { cache: "no-store" });
+  if (res.status === 401) goToLogin();
+  if (!res.ok) throw new Error("board");
+  const data = await res.json();
+  return { numbers: data.numbers as BoardNumber[], total: data.total as number };
+}
+
+export function Board({ initial }: { initial: { numbers: BoardNumber[]; total: number } | null }) {
+  const [total, setTotal] = useState<number>(initial?.total ?? 0);
+  const totalRef = useRef(total);
+  const [numbers, setNumbers] = useState<BoardNumber[]>(() =>
+    initial ? buildBoard(initial.numbers, initial.total) : [],
+  );
   const [loaded, setLoaded] = useState(!!initial);
   const [loadError, setLoadError] = useState(false);
   const [live, setLive] = useState<LiveState>("connecting");
@@ -62,26 +88,41 @@ export function Board({ initial }: { initial: BoardNumber[] | null }) {
   const cellRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 
   const applyRow = useCallback((row: BoardNumber) => {
-    if (!row || !inRange(row.number)) return;
+    if (!row || !inRange(row.number, totalRef.current)) return;
     setNumbers((prev) => {
+      if (row.number > prev.length) return prev; // the next resync brings it
       const next = prev.slice();
       next[row.number - 1] = { number: row.number, seller_name: row.seller_name, sold_at: row.sold_at };
       return next;
     });
   }, []);
 
+  // Overlapping triggers (focus + visibilitychange, a burst of INSERTs) share one request,
+  // plus one more run if something asked for a resync while it was in flight.
+  const syncing = useRef(false);
+  const syncAgain = useRef(false);
   const resync = useCallback(async () => {
+    if (syncing.current) {
+      syncAgain.current = true;
+      return;
+    }
+    syncing.current = true;
     try {
-      const rows = await fetchBoard();
-      const base = emptyBoard();
-      rows.forEach((r) => {
-        if (inRange(r.number)) base[r.number - 1] = r;
-      });
-      setNumbers(base);
-      setLoaded(true);
-      setLoadError(false);
-    } catch {
-      setLoadError(true);
+      do {
+        syncAgain.current = false;
+        try {
+          const board = await fetchBoard();
+          totalRef.current = board.total;
+          setTotal(board.total);
+          setNumbers(buildBoard(board.numbers, board.total));
+          setLoaded(true);
+          setLoadError(false);
+        } catch {
+          setLoadError(true);
+        }
+      } while (syncAgain.current);
+    } finally {
+      syncing.current = false;
     }
   }, []);
 
@@ -97,13 +138,22 @@ export function Board({ initial }: { initial: BoardNumber[] | null }) {
   // Realtime subscription + safety re-syncs.
   useEffect(() => {
     let connectTimer: ReturnType<typeof setTimeout> | undefined;
+    let insertTimer: ReturnType<typeof setTimeout> | undefined;
     const supabase = supabaseBrowser();
     const channel = supabase
       .channel("raffle-numbers")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "raffle_numbers" },
-        (payload) => applyRow(payload.new as BoardNumber),
+        (payload) => {
+          if (payload.eventType === "INSERT") {
+            // New rows mean someone added numbers: re-read rows and the total once the burst ends.
+            clearTimeout(insertTimer);
+            insertTimer = setTimeout(resync, RESYNC_AFTER_INSERT_MS);
+            return;
+          }
+          applyRow(payload.new as BoardNumber);
+        },
       )
       .subscribe((status) => {
         if (status === "SUBSCRIBED") {
@@ -122,15 +172,18 @@ export function Board({ initial }: { initial: BoardNumber[] | null }) {
       if (document.visibilityState === "visible") resync();
     };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", resync);
     window.addEventListener("online", resync);
 
     const firstLoad = initial ? undefined : setTimeout(resync, 0);
 
     return () => {
       clearTimeout(connectTimer);
+      clearTimeout(insertTimer);
       clearTimeout(firstLoad);
       clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", resync);
       window.removeEventListener("online", resync);
       supabase.removeChannel(channel);
     };
@@ -152,12 +205,13 @@ export function Board({ initial }: { initial: BoardNumber[] | null }) {
   function jumpTo(e?: React.FormEvent) {
     e?.preventDefault();
     const n = Number(search.trim());
-    if (!Number.isInteger(n) || n < 1 || n > TOTAL_NUMBERS) {
-      setSearchError(copy.board.searchNotFound);
+    if (!inRange(n, total)) {
+      setSearchError(copy.board.searchNotFound(total));
       return;
     }
     setSearchError(null);
     const entry = numbers[n - 1];
+    if (!entry) return;
     const fits = filter === "all" || (filter === "free" ? !entry.sold_at : !!entry.sold_at);
     if (!fits) setFilter("all");
     setHighlight(n);
@@ -168,7 +222,7 @@ export function Board({ initial }: { initial: BoardNumber[] | null }) {
     setTimeout(() => setHighlight((h) => (h === n ? null : h)), 2500);
   }
 
-  const openEntry = openNumber ? numbers[openNumber - 1] : null;
+  const openEntry = openNumber ? (numbers[openNumber - 1] ?? null) : null;
 
   const filters: { key: Filter; label: string }[] = [
     { key: "all", label: copy.board.filterAll },
@@ -182,8 +236,8 @@ export function Board({ initial }: { initial: BoardNumber[] | null }) {
       <div className="card sticky top-0 z-20 -mx-1 mb-3 px-3 pt-3 pb-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 whitespace-nowrap">
-            <span className="text-base font-black text-berry-700">{copy.board.sold(soldCount, TOTAL_NUMBERS)}</span>
-            <span className="text-sm font-extrabold text-pine-800">{copy.board.free(TOTAL_NUMBERS - soldCount)}</span>
+            <span className="text-base font-black text-berry-700">{copy.board.sold(soldCount, total)}</span>
+            <span className="text-sm font-extrabold text-pine-800">{copy.board.free(total - soldCount)}</span>
           </div>
           <span
             className={`flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
@@ -200,7 +254,7 @@ export function Board({ initial }: { initial: BoardNumber[] | null }) {
         <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-cream-200" aria-hidden="true">
           <div
             className="h-full rounded-full bg-gradient-to-r from-berry-600 to-gold-400 transition-[width] duration-500"
-            style={{ width: `${(soldCount / TOTAL_NUMBERS) * 100}%` }}
+            style={{ width: `${total ? (soldCount / total) * 100 : 0}%` }}
           />
         </div>
 

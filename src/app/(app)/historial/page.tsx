@@ -17,6 +17,7 @@ const actionStyle: Record<ActivityEntry["action"], string> = {
   edit: "bg-gold-400 text-ink",
   release: "bg-berry-600 text-cream-100",
   draw_link: "bg-ink text-cream-100",
+  expand: "bg-gold-600 text-cream-100",
 };
 
 const FIELD_ORDER = ["seller_name", "buyer_name", "phone", "sold_at", "draw_link"];
@@ -75,8 +76,13 @@ export default async function HistoryPage() {
           {entries.map((e) => (
             <li key={e.id} className="card px-3 py-2.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className={`rounded-full px-2.5 py-0.5 text-xs font-black ${actionStyle[e.action]}`}>
-                  {copy.history.actions[e.action] ?? e.action}
+                <span className={`rounded-full px-2.5 py-0.5 text-xs font-black ${actionStyle[e.action] ?? ""}`}>
+                  {e.action === "expand"
+                    ? copy.history.expanded(
+                        String(e.old_values?.total_numbers ?? "?"),
+                        String(e.new_values?.total_numbers ?? "?"),
+                      )
+                    : (copy.history.actions[e.action] ?? e.action)}
                 </span>
                 {e.number != null && (
                   <span className="font-black text-berry-700">{copy.history.number(padNumber(e.number))}</span>
